@@ -1,0 +1,12 @@
+## Interface: 20505
+## Title: AutoInvite
+## Notes: Automatically invites people looking for portals
+## Author: bamboomel
+## Version: 1.0.0
+## SavedVariables: AutoInviteDB
+
+embeds.xml
+main.lua
+configuration.lua
+invite.lua
+
