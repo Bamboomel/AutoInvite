@@ -1,5 +1,6 @@
 local addonName, addonTable = ...
 
+-- Global settings (not per-profile)
 function AutoInvite:SetDebug(info, val)
 	AutoInvite:DebugPrint("SetDebug", info, val)
 	self.db.profile.debug = val
@@ -18,18 +19,25 @@ function AutoInvite:GetEnabled(info)
 	return self.db.profile.enabled
 end
 
+-- Profile-specific settings
 function AutoInvite:SetTriggers(info, val)
 	AutoInvite:DebugPrint("SetTriggers", info, val)
-	self.db.profile.triggers = val
+	local profile = self:GetActiveProfile()
+	if profile then
+		profile.triggers = val
+	end
 end
 
 function AutoInvite:GetTriggers(info)
-	return self.db.profile.triggers
+	local profile = self:GetActiveProfile()
+	return profile and profile.triggers or ""
 end
 
 function AutoInvite:ParseTriggers()
+	local profile = self:GetActiveProfile()
+	local triggersStr = profile and profile.triggers or ""
 	local triggers = {}
-	for trigger in string.gmatch(self.db.profile.triggers, "[^,]+") do
+	for trigger in string.gmatch(triggersStr, "[^,]+") do
 		table.insert(triggers, string.lower("*" .. trigger .. "*"))
 	end
 	return triggers
@@ -37,28 +45,37 @@ end
 
 function AutoInvite:SetBlacklist(info, val)
 	AutoInvite:DebugPrint("SetBlacklist", info, val)
-	self.db.profile.blacklist = val
+	local profile = self:GetActiveProfile()
+	if profile then
+		profile.blacklist = val
+	end
 end
 
 function AutoInvite:GetBlacklist(info)
-	return self.db.profile.blacklist
+	local profile = self:GetActiveProfile()
+	return profile and profile.blacklist or ""
 end
 
 function AutoInvite:ParseBlacklist()
+	local profile = self:GetActiveProfile()
+	local blacklistStr = profile and profile.blacklist or ""
 	local blacklist = {}
-	for trigger in string.gmatch(self.db.profile.blacklist, "[^,]+") do
+	for trigger in string.gmatch(blacklistStr, "[^,]+") do
 		table.insert(blacklist, trigger)
 	end
 	return blacklist
 end
 
 function AutoInvite:GetFilteredChannels(info)
-	return self.db.profile.filteredChannels
+	local profile = self:GetActiveProfile()
+	return profile and profile.filteredChannels or ""
 end
 
 function AutoInvite:ParseFilteredChannels()
+	local profile = self:GetActiveProfile()
+	local channelsStr = profile and profile.filteredChannels or ""
 	local filteredChannels = {}
-	for channel in string.gmatch(self.db.profile.filteredChannels, "[^,]+") do
+	for channel in string.gmatch(channelsStr, "[^,]+") do
 		table.insert(filteredChannels, string.lower(channel))
 	end
 	return filteredChannels

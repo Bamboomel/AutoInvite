@@ -16,24 +16,89 @@ local function checkTemplateLength(template)
 	return true
 end
 
+-- Profile management helper functions
+function AutoInvite:GetActiveProfile()
+	local profileName = self.db.profile.activeProfile
+	if not self.db.profile.profiles[profileName] then
+		-- Fallback to first available profile
+		profileName = next(self.db.profile.profiles)
+		if profileName then
+			self.db.profile.activeProfile = profileName
+		end
+	end
+	return self.db.profile.profiles[profileName]
+end
+
+function AutoInvite:GetProfileList()
+	local list = {}
+	for name, _ in pairs(self.db.profile.profiles) do
+		list[name] = name
+	end
+	return list
+end
+
+function AutoInvite:CreateProfile(name)
+	if not name or name == "" then
+		return false, "Profile name cannot be empty"
+	end
+	if self.db.profile.profiles[name] then
+		return false, "Profile already exists"
+	end
+	
+	-- Copy default profile settings
+	self.db.profile.profiles[name] = {}
+	for key, value in pairs(defaultProfileSettings) do
+		self.db.profile.profiles[name][key] = value
+	end
+	
+	return true
+end
+
+function AutoInvite:DeleteProfile(name)
+	if not self.db.profile.profiles[name] then
+		return false, "Profile does not exist"
+	end
+	
+	-- Count profiles
+	local count = 0
+	for _ in pairs(self.db.profile.profiles) do
+		count = count + 1
+	end
+	
+	if count <= 1 then
+		return false, "Cannot delete the last profile"
+	end
+	
+	self.db.profile.profiles[name] = nil
+	
+	-- If we deleted the active profile, switch to another one
+	if self.db.profile.activeProfile == name then
+		self.db.profile.activeProfile = next(self.db.profile.profiles)
+	end
+	
+	return true
+end
+
 local options = {
 	name = "AutoInvite",
 	handler = AutoInvite,
 	type = "group",
+	childGroups = "tab",
 	args = {
-		generalSettings = {
+		-- General Tab
+		general = {
 			type = "group",
-			name = "General Settings",
-			inline = true,
-			order = 0,
+			name = "General",
+			order = 1,
 			args = {
 				enabled = {
 					type = "toggle",
-					name = "Enabled",
-					desc = "Enable or disable AutoInvite.",
+					name = "Enable AutoInvite",
+					desc = "Master toggle for AutoInvite functionality.",
 					set = "SetEnabled",
 					get = "GetEnabled",
 					order = 1,
+					width = "full",
 				},
 				debug = {
 					type = "toggle",
@@ -60,145 +125,11 @@ local options = {
 					end,
 					order = 3,
 				},
-				guildOnly = {
-					type = "toggle",
-					name = "Guild Only",
-					desc = "Only invite players from your guild.",
-					set = function(info, val)
-						AutoInvite.db.profile.guildOnly = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.guildOnly
-					end,
-					order = 4,
+				soundHeader = {
+					type = "header",
+					name = "Sound & Messages",
+					order = 10,
 				},
-			},
-		},
-
-		messagingSettings = {
-			type = "group",
-			name = "Messaging Settings",
-			inline = true,
-			order = 1,
-			args = {
-				triggers = {
-					type = "input",
-					name = "Invite Triggers",
-					desc = "Comma-separated phrases to trigger inviting a player (e.g. port, portal, teleport). Case insensitive",
-					set = "SetTriggers",
-					get = "GetTriggers",
-					order = 1,
-				},
-				blacklist = {
-					type = "input",
-					name = "Blacklist",
-					desc = "Comma-separated words to ignore messages containing them.",
-					set = "SetBlacklist",
-					get = "GetBlacklist",
-					order = 2,
-				},
-				channelFiltering = {
-					type = "select",
-					width = 1.2,
-					name = "Filter Chat Channels",
-					desc = "Select an option to perform inclusive or exclusive chat channel filtering.",
-					values = {
-						["none"] = "None",
-						["inclusive"] = "Trigger only these channels",
-						["exclusive"] = "Trigger all channels except",
-					},
-					set = function(info, val)
-						AutoInvite.db.profile.channelFiltering = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.channelFiltering
-					end,
-					order = 4,
-				},
-				filteredChannels = {
-					type = "input",
-					width = 1.8,
-					name = "Channels names for filtering",
-					desc = "Comma-separated channel names for filtering. * can be used as a wildcard",
-					set = function(info, val)
-						if val == "" then
-							AutoInvite.db.profile.channelFiltering = "none"
-						end
-						AutoInvite.db.profile.filteredChannels = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.filteredChannels
-					end,
-					disabled = function()
-						return AutoInvite.db.profile.channelFiltering == "none"
-					end,
-					order = 5,
-				},
-				inviteWhisper = {
-					type = "toggle",
-					name = "Whisper Invites",
-					desc = "Send a whisper to players when inviting them.",
-					set = function(info, val)
-						AutoInvite.db.profile.inviteWhisper = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.inviteWhisper
-					end,
-					order = 6,
-				},
-				inviteWhisperTemplate = {
-					type = "input",
-					width = "double",
-					name = "Whisper Template",
-					desc = "Template for invite whispers.",
-					set = function(info, val)
-						AutoInvite.db.profile.inviteWhisperTemplate = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.inviteWhisperTemplate
-					end,
-					validate = function(info, val)
-						return checkTemplateLength(val)
-					end,
-					order = 7,
-				},
-				inviteWhisperReminder = {
-					type = "toggle",
-					name = "Whisper Reminder Text",
-					desc = "Send a friendly message to players after inviting them.",
-					set = function(info, val)
-						AutoInvite.db.profile.inviteWhisperReminder = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.inviteWhisperReminder
-					end,
-					order = 8,
-				},
-				inviteWhisperTemplateReminder = {
-					type = "input",
-					width = "double",
-					name = "Whisper Template Second Line",
-					desc = "Friendly message to players after inviting them.",
-					set = function(info, val)
-						AutoInvite.db.profile.inviteWhisperTemplateReminder = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.inviteWhisperTemplateReminder
-					end,
-					validate = function(info, val)
-						return checkTemplateLength(val)
-					end,
-					order = 9,
-				},
-			},
-		},
-
-		soundAndBehavior = {
-			type = "group",
-			name = "Sound and Behavior",
-			inline = true,
-			order = 2,
-			args = {
 				mutesounds = {
 					type = "toggle",
 					name = "Mute Sounds",
@@ -214,31 +145,7 @@ local options = {
 					get = function(info)
 						return AutoInvite.db.profile.mutesounds
 					end,
-					order = 1,
-				},
-				turnOffWhileRaidAssist = {
-					type = "toggle",
-					name = "Disable in Raid Assist",
-					desc = "Turn off AutoInvite functionality when you are raid assist.",
-					set = function(info, val)
-						AutoInvite.db.profile.turnOffWhileRaidAssist = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.turnOffWhileRaidAssist
-					end,
-					order = 2,
-				},
-				autokick = {
-					type = "toggle",
-					name = "Auto-Kick on Full",
-					desc = "|cffFF0000Requires manual interaction.|r Kicks the last member if the group is full.",
-					set = function(info, val)
-						AutoInvite.db.profile.autokick = val
-					end,
-					get = function(info)
-						return AutoInvite.db.profile.autokick
-					end,
-					order = 3,
+					order = 11,
 				},
 				hideAutoWhispers = {
 					type = "toggle",
@@ -255,7 +162,7 @@ local options = {
 					get = function(info)
 						return AutoInvite.db.profile.hideAutoWhispers
 					end,
-					order = 4,
+					order = 12,
 				},
 				hideSystemGroupMessages = {
 					type = "toggle",
@@ -272,34 +179,402 @@ local options = {
 					get = function(info)
 						return AutoInvite.db.profile.hideSystemGroupMessages
 					end,
-					order = 5,
+					order = 13,
+				},
+			},
+		},
+		
+		-- Profiles Tab
+		profiles = {
+			type = "group",
+			name = "Profiles",
+			order = 2,
+			args = {
+				profileSelection = {
+					type = "group",
+					name = "Profile Selection",
+					inline = true,
+					order = 1,
+					args = {
+						activeProfile = {
+							type = "select",
+							name = "Active Profile",
+							desc = "Select which profile to use.",
+							values = function()
+								return AutoInvite:GetProfileList()
+							end,
+							set = function(info, val)
+								AutoInvite.db.profile.activeProfile = val
+							end,
+							get = function(info)
+								return AutoInvite.db.profile.activeProfile
+							end,
+							order = 1,
+						},
+						newProfileName = {
+							type = "input",
+							name = "New Profile Name",
+							desc = "Enter a name for the new profile.",
+							set = function(info, val)
+								AutoInvite._newProfileName = val
+							end,
+							get = function(info)
+								return AutoInvite._newProfileName or ""
+							end,
+							order = 2,
+						},
+						createProfile = {
+							type = "execute",
+							name = "Create Profile",
+							desc = "Create a new profile with the name above.",
+							func = function()
+								local name = AutoInvite._newProfileName
+								local success, err = AutoInvite:CreateProfile(name)
+								if success then
+									AutoInvite.db.profile.activeProfile = name
+									AutoInvite._newProfileName = ""
+									AutoInvite:Print("Created profile: " .. name)
+								else
+									AutoInvite:Print("Error: " .. (err or "Unknown error"))
+								end
+							end,
+							disabled = function()
+								return not AutoInvite._newProfileName or AutoInvite._newProfileName == ""
+							end,
+							order = 3,
+						},
+						deleteProfile = {
+							type = "execute",
+							name = "Delete Current Profile",
+							desc = "Delete the currently selected profile.",
+							func = function()
+								local name = AutoInvite.db.profile.activeProfile
+								local success, err = AutoInvite:DeleteProfile(name)
+								if success then
+									AutoInvite:Print("Deleted profile: " .. name)
+								else
+									AutoInvite:Print("Error: " .. (err or "Unknown error"))
+								end
+							end,
+							confirm = function()
+								return "Are you sure you want to delete the profile '" .. AutoInvite.db.profile.activeProfile .. "'?"
+							end,
+							order = 4,
+						},
+					},
+				},
+				profileSettings = {
+					type = "group",
+					name = "Profile Settings",
+					inline = true,
+					order = 2,
+					args = {
+						triggers = {
+							type = "input",
+							width = "full",
+							name = "Invite Triggers",
+							desc = "Comma-separated phrases to trigger inviting a player. Case insensitive.",
+							set = "SetTriggers",
+							get = "GetTriggers",
+							order = 1,
+						},
+						blacklist = {
+							type = "input",
+							width = "full",
+							name = "Blacklist",
+							desc = "Comma-separated words to ignore messages containing them.",
+							set = "SetBlacklist",
+							get = "GetBlacklist",
+							order = 2,
+						},
+						guildOnly = {
+							type = "toggle",
+							name = "Guild Only",
+							desc = "Only invite players from your guild.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.guildOnly = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.guildOnly
+							end,
+							order = 3,
+						},
+						channelFiltering = {
+							type = "select",
+							width = 1.2,
+							name = "Filter Chat Channels",
+							desc = "Select an option to perform inclusive or exclusive chat channel filtering.",
+							values = {
+								["none"] = "None",
+								["inclusive"] = "Trigger only these channels",
+								["exclusive"] = "Trigger all channels except",
+							},
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.channelFiltering = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.channelFiltering
+							end,
+							order = 4,
+						},
+						filteredChannels = {
+							type = "input",
+							width = 1.8,
+							name = "Channel Names",
+							desc = "Comma-separated channel names for filtering. * can be used as a wildcard",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then
+									if val == "" then
+										profile.channelFiltering = "none"
+									end
+									profile.filteredChannels = val
+								end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.filteredChannels
+							end,
+							disabled = function()
+								local profile = AutoInvite:GetActiveProfile()
+								return not profile or profile.channelFiltering == "none"
+							end,
+							order = 5,
+						},
+						whisperHeader = {
+							type = "header",
+							name = "Whisper Settings",
+							order = 10,
+						},
+						inviteWhisper = {
+							type = "toggle",
+							name = "Whisper Invites",
+							desc = "Send a whisper to players when inviting them.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.inviteWhisper = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.inviteWhisper
+							end,
+							order = 11,
+						},
+						inviteWhisperTemplate = {
+							type = "input",
+							width = "double",
+							name = "Whisper Template",
+							desc = "Template for invite whispers.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.inviteWhisperTemplate = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.inviteWhisperTemplate
+							end,
+							validate = function(info, val)
+								return checkTemplateLength(val)
+							end,
+							order = 12,
+						},
+						inviteWhisperReminder = {
+							type = "toggle",
+							name = "Whisper Reminder",
+							desc = "Send a second message to players after inviting them.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.inviteWhisperReminder = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.inviteWhisperReminder
+							end,
+							order = 13,
+						},
+						inviteWhisperTemplateReminder = {
+							type = "input",
+							width = "double",
+							name = "Reminder Template",
+							desc = "Second message to players after inviting them.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.inviteWhisperTemplateReminder = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.inviteWhisperTemplateReminder
+							end,
+							validate = function(info, val)
+								return checkTemplateLength(val)
+							end,
+							order = 14,
+						},
+						behaviorHeader = {
+							type = "header",
+							name = "Behavior",
+							order = 20,
+						},
+						turnOffWhileRaidAssist = {
+							type = "toggle",
+							name = "Disable in Raid Assist",
+							desc = "Turn off AutoInvite when you are raid assist.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.turnOffWhileRaidAssist = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.turnOffWhileRaidAssist
+							end,
+							order = 21,
+						},
+						autokick = {
+							type = "toggle",
+							name = "Auto-Kick on Full",
+							desc = "|cffFF0000Requires manual interaction.|r Kicks the last member if the group is full.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.autokick = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.autokick
+							end,
+							order = 22,
+						},
+						portalHeader = {
+							type = "header",
+							name = "Portal Tracker",
+							order = 30,
+						},
+						portalTracker = {
+							type = "toggle",
+							name = "Enable Portal Tracker",
+							desc = "Track portal destinations from invite messages and display them in a frame.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.portalTracker = val end
+								if val then
+									AutoInvite:ShowPortalFrame()
+								else
+									AutoInvite:HidePortalFrame()
+								end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.portalTracker
+							end,
+							order = 31,
+						},
+						cityKeywords = {
+							type = "input",
+							width = "full",
+							name = "City Keywords",
+							desc = "Comma-separated city keywords in format 'keyword:DisplayName'. Example: org:Orgrimmar,IF:Ironforge",
+							multiline = 3,
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.cityKeywords = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.cityKeywords
+							end,
+							order = 32,
+						},
+						portalRequestTimeout = {
+							type = "range",
+							name = "Request Timeout (seconds)",
+							desc = "How long to keep portal requests before auto-removing them.",
+							min = 60,
+							max = 600,
+							step = 30,
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.portalRequestTimeout = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.portalRequestTimeout or 300
+							end,
+							order = 33,
+						},
+						showPortalFrame = {
+							type = "execute",
+							name = "Show Portal Frame",
+							desc = "Show the portal requests frame.",
+							func = function()
+								AutoInvite:ShowPortalFrame()
+							end,
+							order = 34,
+						},
+					},
 				},
 			},
 		},
 	},
 }
 
+-- Default city keywords for portal tracking
+local defaultCityKeywords = "OG:Orgrimmar,orgrimmar:Orgrimmar,IF:Ironforge,ironforge:Ironforge,UC:Undercity,undercity:Undercity,TB:Thunderbluff,thunderbluff:Thunderbluff,SW:Stormwind,stormwind:Stormwind,darn:Darnassus,darnassus:Darnassus,exodar:Exodar,silvermoon:Silvermoon,SMC:Silvermoon,SMC:Silvermoon,shatt:Shattrath,shattrath:Shattrath,dal:Dalaran,dalaran:Dalaran,stonard:Stonard,theramore:Theramore"
+
+-- Default settings for a new profile
+local defaultProfileSettings = {
+	triggers = "wtb port,wtb portal,lf port,lf portal,looking for portal,looking for port,need port,need portal,want port,want portal",
+	blacklist = "wts,lfm,lfg,pst for,guild,raid",
+	channelFiltering = "none",
+	filteredChannels = "",
+	guildOnly = false,
+	inviteWhisper = true,
+	inviteWhisperTemplate = "Inviting you for a portal!",
+	inviteWhisperReminder = true,
+	inviteWhisperTemplateReminder = "Thank you for choosing my trusty portal service!",
+	turnOffWhileRaidAssist = false,
+	autokick = false,
+	-- Portal tracker settings
+	portalTracker = false,
+	cityKeywords = defaultCityKeywords,
+	portalRequestTimeout = 300, -- 5 minutes
+}
+
 local defaults = {
 	profile = {
-		enabled = true,
+		-- Global settings
+		enabled = false,
 		debug = false,
-		triggers = "wtb port,wtb portal,lf port,lf portal,looking for portal,looking for port,need port,need portal,want port,want portal",
-		blacklist = "wts,lfm,lfg,pst for,guild,raid",
-		channelFiltering = "none",
-		inviteWhisper = true,
-		inviteWhisperTemplate = "Inviting you for a portal!",
-		inviteWhisperReminder = true, -- set to true if reminder text is desired
-        inviteWhisperTemplateReminder = "Thank you for choosing my trusty portal service!",
-		mutesounds = true,
-		guildOnly = false,
-		hideAutoWhispers = true,
-		hideSystemGroupMessages = true,
-		invited = 0,
+		activeProfile = "Default",
 		minimap = {
 			hide = false,
 		},
-		autokick = false,
-		turnOffWhileRaidAssist = true,
+		mutesounds = true,
+		hideAutoWhispers = true,
+		hideSystemGroupMessages = true,
+		invited = 0,
+		
+		-- Named profiles (only one active at a time)
+		profiles = {
+			["Default"] = {
+				triggers = "wtb port,wtb portal,lf port,lf portal,looking for portal,looking for port,need port,need portal,want port,want portal",
+				blacklist = "wts,lfm,lfg,pst for,guild,raid",
+				channelFiltering = "none",
+				filteredChannels = "",
+				guildOnly = false,
+				inviteWhisper = true,
+				inviteWhisperTemplate = "Inviting you for a portal!",
+				inviteWhisperReminder = true,
+				inviteWhisperTemplateReminder = "Thank you for choosing my trusty portal service!",
+				turnOffWhileRaidAssist = false,
+				autokick = false,
+				portalTracker = false,
+				cityKeywords = defaultCityKeywords,
+				portalRequestTimeout = 300,
+			}
+		}
 	},
 }
 
@@ -349,6 +624,55 @@ end
 function AutoInvite:OnInitialize()
 	LibStub("AceConfig-3.0"):RegisterOptionsTable("AutoInvite", options)
 	self.db = LibStub("AceDB-3.0"):New("AutoInviteDB", defaults)
+	
+	-- Migration: Convert old flat settings to new profile structure
+	if self.db.profile.triggers and not self.db.profile.profiles then
+		self:Print("Migrating settings to new profile system...")
+		self.db.profile.profiles = {
+			["Default"] = {
+				triggers = self.db.profile.triggers,
+				blacklist = self.db.profile.blacklist or "",
+				channelFiltering = self.db.profile.channelFiltering or "none",
+				filteredChannels = self.db.profile.filteredChannels or "",
+				guildOnly = self.db.profile.guildOnly or false,
+				inviteWhisper = self.db.profile.inviteWhisper ~= false,
+				inviteWhisperTemplate = self.db.profile.inviteWhisperTemplate or "Inviting you for a portal!",
+				inviteWhisperReminder = self.db.profile.inviteWhisperReminder ~= false,
+				inviteWhisperTemplateReminder = self.db.profile.inviteWhisperTemplateReminder or "Thank you for choosing my trusty portal service!",
+				turnOffWhileRaidAssist = self.db.profile.turnOffWhileRaidAssist or false,
+				autokick = self.db.profile.autokick or false,
+				portalTracker = false,
+				cityKeywords = defaultCityKeywords,
+				portalRequestTimeout = 300,
+			}
+		}
+		self.db.profile.activeProfile = "Default"
+		-- Clean up old flat settings (optional, keeps db cleaner)
+		self.db.profile.triggers = nil
+		self.db.profile.blacklist = nil
+		self.db.profile.channelFiltering = nil
+		self.db.profile.filteredChannels = nil
+		self.db.profile.guildOnly = nil
+		self.db.profile.inviteWhisper = nil
+		self.db.profile.inviteWhisperTemplate = nil
+		self.db.profile.inviteWhisperReminder = nil
+		self.db.profile.inviteWhisperTemplateReminder = nil
+		self.db.profile.turnOffWhileRaidAssist = nil
+		self.db.profile.autokick = nil
+		self:Print("Migration complete! Your settings are now in the 'Default' profile.")
+	end
+	
+	-- Ensure profiles table exists (for fresh installs)
+	if not self.db.profile.profiles then
+		self.db.profile.profiles = {}
+		for key, value in pairs(defaultProfileSettings) do
+			if not self.db.profile.profiles["Default"] then
+				self.db.profile.profiles["Default"] = {}
+			end
+			self.db.profile.profiles["Default"][key] = value
+		end
+		self.db.profile.activeProfile = "Default"
+	end
 	
 	-- Modern API for adding options
 	local AceConfigDialog = LibStub("AceConfigDialog-3.0")
