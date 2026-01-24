@@ -273,6 +273,7 @@ end
 
 -- Add a request to the tracker
 function AutoInvite:AddRequest(playerName, request, location)
+	self:DebugPrint("AddRequest called: player=", playerName, " request=", request, " location=", tostring(location))
 	local normalizedKey = normalizePlayerName(playerName)
 	requestQueue[normalizedKey] = {
 		request = request,
@@ -642,19 +643,27 @@ function AutoInvite:ProcessMessage(
 		
 		-- Request tracker: store pending details until player accepts
 		if profile.requestTracker then
-			local request = DetectRequest(msg, profile.requestKeywords or "")
-			if not request then
-				request = "Unknown"
+			local success, err = pcall(function()
+				local request = DetectRequest(msg, profile.requestKeywords or "")
+				if not request then
+					request = "Unknown"
+				end
+				local normalizedKey = normalizePlayerName(name_without_realm)
+				self:DebugPrint("Request tracker: storing pending details for key: ", normalizedKey, " request: ", request)
+				pendingRequestDetails[normalizedKey] = {
+					request = request,
+					time = time(),
+					displayName = name_without_realm  -- Store original capitalization for display
+				}
+				
+				-- Queue a /who query to get the player's location (use normalized name)
+				QueueWhoQuery(normalizedKey)
+			end)
+			if not success then
+				self:Print("Request tracker store error: " .. tostring(err))
 			end
-			local normalizedKey = normalizePlayerName(name_without_realm)
-			pendingRequestDetails[normalizedKey] = {
-				request = request,
-				time = time(),
-				displayName = name_without_realm  -- Store original capitalization for display
-			}
-			
-			-- Queue a /who query to get the player's location (use normalized name)
-			QueueWhoQuery(normalizedKey)
+		else
+			self:DebugPrint("Request tracker is disabled, not storing pending details")
 		end
 	else
 		self:DebugPrint("Group is already full. Cannot invite", name_without_realm)
@@ -680,6 +689,8 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 	if not self.db.profile.enabled then
 		return
 	end
+	
+	self:DebugPrint("ProcessSystemMessages received: ", SystemMessages)
 
 	local characterName = SystemMessages:match("^" .. ERR_JOINED_GROUP_S:format("(.+)"))
 	-- X joins the party
@@ -696,13 +707,24 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 		end
 		
 		-- Request tracker: add request now that player has joined
-		local normalizedKey = normalizePlayerName(playerNameWithoutRealm)
-		local pendingData = pendingRequestDetails[normalizedKey]
-		if pendingData then
-			-- Use the stored display name for proper capitalization
-			local displayName = pendingData.displayName or playerNameWithoutRealm
-			self:AddRequest(displayName, pendingData.request, pendingData.location)
-			pendingRequestDetails[normalizedKey] = nil
+		self:Print("DEBUG: About to look up request tracker for: " .. playerNameWithoutRealm)
+		local success, err = pcall(function()
+			local normalizedKey = normalizePlayerName(playerNameWithoutRealm)
+			self:Print("DEBUG: Normalized key is: " .. normalizedKey)
+			self:DebugPrint("Request tracker: looking up pending details for key: ", normalizedKey)
+			local pendingData = pendingRequestDetails[normalizedKey]
+			if pendingData then
+				self:DebugPrint("Request tracker: found pending data, request: ", pendingData.request, " location: ", tostring(pendingData.location))
+				-- Use the stored display name for proper capitalization
+				local displayName = pendingData.displayName or playerNameWithoutRealm
+				self:AddRequest(displayName, pendingData.request, pendingData.location)
+				pendingRequestDetails[normalizedKey] = nil
+			else
+				self:DebugPrint("Request tracker: no pending data found for key: ", normalizedKey)
+			end
+		end)
+		if not success then
+			self:Print("Request tracker error: " .. tostring(err))
 		end
 	end
 
