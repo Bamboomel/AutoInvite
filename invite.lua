@@ -590,7 +590,7 @@ function AutoInvite:ProcessMessage(
 					request = "Unknown"
 				end
 				local normalizedKey = normalizePlayerName(name_without_realm)
-				self:Print("DEBUG: Storing pending details - key: " .. normalizedKey .. ", request: " .. request)
+				self:DebugPrint("Storing pending details - key: ", normalizedKey, ", request: ", request)
 				pendingRequestDetails[normalizedKey] = {
 					request = request,
 					time = time(),
@@ -601,7 +601,7 @@ function AutoInvite:ProcessMessage(
 				self:Print("Request tracker store error: " .. tostring(err))
 			end
 		else
-			self:Print("DEBUG: Request tracker is disabled, not storing pending details")
+			self:DebugPrint("Request tracker is disabled, not storing pending details")
 		end
 	else
 		self:DebugPrint("Group is already full. Cannot invite", name_without_realm)
@@ -645,18 +645,9 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 		end
 		
 		-- Request tracker: add request now that player has joined
-		self:Print("DEBUG: About to look up request tracker for: " .. playerNameWithoutRealm)
+		self:DebugPrint("Looking up request tracker for: ", playerNameWithoutRealm)
 		local success, err = pcall(function()
 			local normalizedKey = normalizePlayerName(playerNameWithoutRealm)
-			self:Print("DEBUG: Normalized key is: " .. normalizedKey)
-			
-			-- Debug: show all keys in pendingRequestDetails
-			local keyList = ""
-			for k, v in pairs(pendingRequestDetails) do
-				keyList = keyList .. "[" .. k .. "] "
-			end
-			self:Print("DEBUG: pendingRequestDetails keys: " .. (keyList ~= "" and keyList or "(empty)"))
-			
 			self:DebugPrint("Request tracker: looking up pending details for key: ", normalizedKey)
 			local pendingData = pendingRequestDetails[normalizedKey]
 			if pendingData then
