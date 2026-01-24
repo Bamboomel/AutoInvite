@@ -17,6 +17,16 @@ local whoQueryQueue = {} -- Queue of player names to query
 local whoQueryPending = nil -- Currently pending /who query
 local WHO_QUERY_DELAY = 1.5 -- Delay between /who queries (rate limit)
 
+-- Helper function to remove realm name from player name
+local function removeRealmName(name)
+	return ({ strsplit("-", name) })[1]
+end
+
+-- Normalize player name for use as table key (lowercase, no realm)
+local function normalizePlayerName(name)
+	return string.lower(removeRealmName(name))
+end
+
 -- Parse request keywords from config string
 local function ParseRequestKeywords(keywordsStr)
 	local keywords = {}
@@ -383,15 +393,6 @@ function AutoInvite:pruneCache()
 	end
 end
 
-
-local function removeRealmName(name)
-	return ({ strsplit("-", name) })[1]
-end
-
--- Normalize player name for use as table key (lowercase, no realm)
-local function normalizePlayerName(name)
-	return string.lower(removeRealmName(name))
-end
 
 --- Checks if a message contains any word from a given list, with an option to respect word boundaries.
 --- @param msg string The message to search through.
