@@ -96,6 +96,9 @@ local function OnWhoListUpdate()
 	local queriedPlayer = whoQueryPending
 	whoQueryPending = nil
 	
+	-- Use normalized key for lookups
+	local normalizedKey = string.lower(queriedPlayer)
+	
 	AutoInvite:DebugPrint("WHO_LIST_UPDATE received, results: ", numResults, " for player: ", queriedPlayer)
 	
 	for i = 1, numResults do
@@ -103,20 +106,19 @@ local function OnWhoListUpdate()
 		if info and info.fullName then
 			-- Extract name without realm for comparison
 			local resultName = ({ strsplit("-", info.fullName) })[1]
-			local queriedNameNoRealm = ({ strsplit("-", queriedPlayer) })[1]
 			
-			if string.lower(resultName) == string.lower(queriedNameNoRealm) then
+			if string.lower(resultName) == normalizedKey then
 				local zone = info.area or "Unknown"
 				AutoInvite:DebugPrint("Found location for ", queriedPlayer, ": ", zone)
 				
 				-- Update pending request details with location
-				if pendingRequestDetails[queriedNameNoRealm] then
-					pendingRequestDetails[queriedNameNoRealm].location = zone
+				if pendingRequestDetails[normalizedKey] then
+					pendingRequestDetails[normalizedKey].location = zone
 				end
 				
 				-- Also update the request queue if player already joined
-				if requestQueue[queriedNameNoRealm] then
-					requestQueue[queriedNameNoRealm].location = zone
+				if requestQueue[normalizedKey] then
+					requestQueue[normalizedKey].location = zone
 					-- Trigger UI update
 					if requestFrame and requestFrame:IsShown() then
 						C_Timer.After(0.1, function()
@@ -219,10 +221,10 @@ local function UpdateRequestFrame()
 	local profile = AutoInvite:GetActiveProfile()
 	local timeout = profile and profile.requestTimeout or 300
 	
-	for playerName, data in pairs(requestQueue) do
+	for normalizedKey, data in pairs(requestQueue) do
 		-- Check if request has timed out
 		if time() - data.time > timeout then
-			requestQueue[playerName] = nil
+			requestQueue[normalizedKey] = nil
 		else
 			local row = CreateFrame("Button", nil, content)
 			row:SetSize(260, 20)
@@ -232,17 +234,20 @@ local function UpdateRequestFrame()
 			text:SetPoint("LEFT", row, "LEFT", 5, 0)
 			text:SetWidth(250)
 			
+			-- Use display name for showing (properly capitalized)
+			local displayName = data.displayName or normalizedKey
+			
 			-- Build display text with location if available
-			local displayText = playerName .. " -> " .. data.request
+			local displayText = displayName .. " -> " .. data.request
 			if data.location then
-				displayText = playerName .. " |cff888888(" .. data.location .. ")|r" .. " -> " .. data.request
+				displayText = displayName .. " |cff888888(" .. data.location .. ")|r" .. " -> " .. data.request
 			end
 			text:SetText(displayText)
 			text:SetJustifyH("LEFT")
 			
 			-- Click to remove
 			row:SetScript("OnClick", function()
-				requestQueue[playerName] = nil
+				requestQueue[normalizedKey] = nil
 				UpdateRequestFrame()
 			end)
 			
@@ -268,16 +273,19 @@ end
 
 -- Add a request to the tracker
 function AutoInvite:AddRequest(playerName, request, location)
-	requestQueue[playerName] = {
+	local normalizedKey = normalizePlayerName(playerName)
+	requestQueue[normalizedKey] = {
 		request = request,
 		time = time(),
-		location = location or nil
+		location = location or nil,
+		displayName = removeRealmName(playerName)  -- Store original capitalization for display
 	}
 	
 	-- Print to chat
-	local chatMsg = playerName .. " wants: " .. request
+	local displayName = removeRealmName(playerName)
+	local chatMsg = displayName .. " wants: " .. request
 	if location then
-		chatMsg = playerName .. " (at " .. location .. ")" .. " wants: " .. request
+		chatMsg = displayName .. " (at " .. location .. ")" .. " wants: " .. request
 	end
 	self:Print(chatMsg)
 	
@@ -296,8 +304,9 @@ end
 
 -- Remove a request from the tracker
 function AutoInvite:RemoveRequest(playerName)
-	if requestQueue[playerName] then
-		requestQueue[playerName] = nil
+	local normalizedKey = normalizePlayerName(playerName)
+	if requestQueue[normalizedKey] then
+		requestQueue[normalizedKey] = nil
 		UpdateRequestFrame()
 	end
 end
@@ -324,17 +333,17 @@ local function PruneRequests()
 	local timeout = profile and profile.requestTimeout or 300
 	local changed = false
 	
-	for playerName, data in pairs(requestQueue) do
+	for normalizedKey, data in pairs(requestQueue) do
 		if time() - data.time > timeout then
-			requestQueue[playerName] = nil
+			requestQueue[normalizedKey] = nil
 			changed = true
 		end
 	end
 	
 	-- Also clean up pending details older than 2 minutes (invite expired)
-	for playerName, data in pairs(pendingRequestDetails) do
+	for normalizedKey, data in pairs(pendingRequestDetails) do
 		if time() - data.time > 120 then
-			pendingRequestDetails[playerName] = nil
+			pendingRequestDetails[normalizedKey] = nil
 		end
 	end
 	
@@ -376,6 +385,11 @@ end
 
 local function removeRealmName(name)
 	return ({ strsplit("-", name) })[1]
+end
+
+-- Normalize player name for use as table key (lowercase, no realm)
+local function normalizePlayerName(name)
+	return string.lower(removeRealmName(name))
 end
 
 --- Checks if a message contains any word from a given list, with an option to respect word boundaries.
@@ -632,13 +646,15 @@ function AutoInvite:ProcessMessage(
 			if not request then
 				request = "Unknown"
 			end
-			pendingRequestDetails[name_without_realm] = {
+			local normalizedKey = normalizePlayerName(name_without_realm)
+			pendingRequestDetails[normalizedKey] = {
 				request = request,
-				time = time()
+				time = time(),
+				displayName = name_without_realm  -- Store original capitalization for display
 			}
 			
-			-- Queue a /who query to get the player's location
-			QueueWhoQuery(name_without_realm)
+			-- Queue a /who query to get the player's location (use normalized name)
+			QueueWhoQuery(normalizedKey)
 		end
 	else
 		self:DebugPrint("Group is already full. Cannot invite", name_without_realm)
@@ -680,10 +696,13 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 		end
 		
 		-- Request tracker: add request now that player has joined
-		local pendingData = pendingRequestDetails[playerNameWithoutRealm]
+		local normalizedKey = normalizePlayerName(playerNameWithoutRealm)
+		local pendingData = pendingRequestDetails[normalizedKey]
 		if pendingData then
-			self:AddRequest(playerNameWithoutRealm, pendingData.request, pendingData.location)
-			pendingRequestDetails[playerNameWithoutRealm] = nil
+			-- Use the stored display name for proper capitalization
+			local displayName = pendingData.displayName or playerNameWithoutRealm
+			self:AddRequest(displayName, pendingData.request, pendingData.location)
+			pendingRequestDetails[normalizedKey] = nil
 		end
 	end
 
@@ -695,7 +714,7 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 		table.insert(playersInvitedRecently, { name = playerNameWithoutRealm, time = time() }) --Extend this timer, they don't want in right now
 		self:DebugPrint("Adding ", playerNameWithoutRealm, " to cache, reason: declined invite")
 		-- Remove from pending request details
-		pendingRequestDetails[playerNameWithoutRealm] = nil
+		pendingRequestDetails[normalizePlayerName(playerNameWithoutRealm)] = nil
 	end
 	
 	-- X has left the party/raid

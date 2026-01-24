@@ -37,6 +37,27 @@ function AutoInvite:GetProfileList()
 	return list
 end
 
+-- Default settings for a new profile (must be defined before CreateProfile)
+local defaultProfileSettings = {
+	triggers = "",
+	blacklist = "",
+	channelFiltering = "none",
+	filteredChannels = "",
+	guildOnly = false,
+	whisperOnly = false,
+	inviteWhisper = false,
+	inviteWhisperTemplate = "",
+	inviteWhisperReminder = false,
+	inviteWhisperTemplateReminder = "",
+	turnOffWhileRaidAssist = false,
+	autokick = false,
+	-- Request tracker settings
+	requestTracker = false,
+	-- sameCityOnly = false,
+	requestKeywords = "",
+	requestTimeout = 300, -- 5 minutes
+}
+
 function AutoInvite:CreateProfile(name)
 	if not name or name == "" then
 		return false, "Profile name cannot be empty"
@@ -78,6 +99,10 @@ function AutoInvite:DeleteProfile(name)
 	
 	return true
 end
+
+-- Default keywords for request tracking presets (must be defined before options table)
+local defaultCityKeywords = "OG:Orgrimmar,orgrimmar:Orgrimmar,IF:Ironforge,ironforge:Ironforge,UC:Undercity,undercity:Undercity,TB:Thunderbluff,thunderbluff:Thunderbluff,SW:Stormwind,stormwind:Stormwind,darn:Darnassus,darnassus:Darnassus,exodar:Exodar,silvermoon:Silvermoon,SM:Silvermoon,shatt:Shattrath,shattrath:Shattrath,dal:Dalaran,dalaran:Dalaran,stonard:Stonard,theramore:Theramore"
+local defaultEnchantKeywords = "agi:Agility,str:Strength,int:Intellect,stam:Stamina,spirit:Spirit,crit:Critical Strike,haste:Haste,hit:Hit,spell power:Spell Power,attack power:Attack Power,mp5:MP5,armor:Armor,defense:Defense,dodge:Dodge,parry:Parry,resilience:Resilience,mongoose:Mongoose,executioner:Executioner,berserking:Berserking,blade ward:Blade Ward,blood draining:Blood Draining,crusader:Crusader,fiery:Fiery Weapon,lifestealing:Lifestealing,spellsurge:Spellsurge,battlemaster:Battlemaster,greater assault:Greater Assault"
 
 local options = {
 	name = "AutoInvite",
@@ -585,31 +610,6 @@ local options = {
 			},
 		},
 	},
-}
-
--- Default keywords for request tracking presets
-local defaultCityKeywords = "OG:Orgrimmar,orgrimmar:Orgrimmar,IF:Ironforge,ironforge:Ironforge,UC:Undercity,undercity:Undercity,TB:Thunderbluff,thunderbluff:Thunderbluff,SW:Stormwind,stormwind:Stormwind,darn:Darnassus,darnassus:Darnassus,exodar:Exodar,silvermoon:Silvermoon,SMC:Silvermoon,shatt:Shattrath,shattrath:Shattrath,dal:Dalaran,dalaran:Dalaran,stonard:Stonard,theramore:Theramore"
-local defaultEnchantKeywords = "agi:Agility,str:Strength,int:Intellect,stam:Stamina,spirit:Spirit,crit:Critical Strike,haste:Haste,hit:Hit,spell power:Spell Power,attack power:Attack Power,mp5:MP5,armor:Armor,defense:Defense,dodge:Dodge,parry:Parry,resilience:Resilience,mongoose:Mongoose,executioner:Executioner,berserking:Berserking,blade ward:Blade Ward,blood draining:Blood Draining,crusader:Crusader,fiery:Fiery Weapon,lifestealing:Lifestealing,spellsurge:Spellsurge,battlemaster:Battlemaster,greater assault:Greater Assault"
-
--- Default settings for a new profile
-local defaultProfileSettings = {
-	triggers = "",
-	blacklist = "",
-	channelFiltering = "none",
-	filteredChannels = "",
-	guildOnly = false,
-	whisperOnly = false,
-	inviteWhisper = false,
-	inviteWhisperTemplate = "",
-	inviteWhisperReminder = false,
-	inviteWhisperTemplateReminder = "",
-	turnOffWhileRaidAssist = false,
-	autokick = false,
-	-- Request tracker settings
-	requestTracker = false,
-	-- sameCityOnly = false,
-	requestKeywords = "",
-	requestTimeout = 300, -- 5 minutes
 }
 
 local defaults = {
