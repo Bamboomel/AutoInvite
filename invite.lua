@@ -6,14 +6,19 @@ local recentInviteRequests = {}
 local kicked_player_queue = {}
 addonTable.send_queue = addonTable.send_queue or {}
 
--- Portal tracker data
-local portalRequests = {}
-local pendingPortalDestinations = {} -- Stores destinations until player accepts invite
-local portalFrame = nil
-local portalFrameRows = {}
+-- Request tracker data
+local requestQueue = {}
+local pendingRequestDetails = {} -- Stores request details until player accepts invite
+local requestFrame = nil
+local requestFrameRows = {}
 
--- Parse city keywords from config string
-local function ParseCityKeywords(keywordsStr)
+-- /who query system for fetching player location
+local whoQueryQueue = {} -- Queue of player names to query
+local whoQueryPending = nil -- Currently pending /who query
+local WHO_QUERY_DELAY = 1.5 -- Delay between /who queries (rate limit)
+
+-- Parse request keywords from config string
+local function ParseRequestKeywords(keywordsStr)
 	local keywords = {}
 	if not keywordsStr or keywordsStr == "" then
 		return keywords
@@ -30,9 +35,9 @@ local function ParseCityKeywords(keywordsStr)
 	return keywords
 end
 
--- Detect destination city from message
-local function DetectDestination(msg, keywordsStr)
-	local keywords = ParseCityKeywords(keywordsStr)
+-- Detect request type from message using keywords
+local function DetectRequest(msg, keywordsStr)
+	local keywords = ParseRequestKeywords(keywordsStr)
 	local lowerMsg = string.lower(msg)
 	
 	for keyword, displayName in pairs(keywords) do
@@ -46,14 +51,108 @@ local function DetectDestination(msg, keywordsStr)
 	return nil
 end
 
--- Create the portal requests UI frame
-local function CreatePortalFrame()
-	if portalFrame then
-		return portalFrame
+-- Process the /who query queue
+local function ProcessWhoQueue()
+	if whoQueryPending then
+		return -- Already waiting for a query result
 	end
 	
-	local frame = CreateFrame("Frame", "AutoInvitePortalFrame", UIParent, "BackdropTemplate")
-	frame:SetSize(250, 150)
+	local playerName = table.remove(whoQueryQueue, 1)
+	if not playerName then
+		return -- Queue is empty
+	end
+	
+	whoQueryPending = playerName
+	-- Send /who query with exact name match
+	C_FriendList.SendWho("n-" .. playerName)
+	
+	-- Timeout: clear pending after 5 seconds if no response
+	C_Timer.After(5, function()
+		if whoQueryPending == playerName then
+			AutoInvite:DebugPrint("WHO query timed out for: ", playerName)
+			whoQueryPending = nil
+			ProcessWhoQueue() -- Try next in queue
+		end
+	end)
+end
+
+-- Queue a /who query for a player
+local function QueueWhoQuery(playerName)
+	table.insert(whoQueryQueue, playerName)
+	
+	-- If no query is pending, start processing
+	if not whoQueryPending then
+		ProcessWhoQueue()
+	end
+end
+
+-- Handle WHO_LIST_UPDATE event
+local function OnWhoListUpdate()
+	if not whoQueryPending then
+		return
+	end
+	
+	local numResults = C_FriendList.GetNumWhoResults()
+	local queriedPlayer = whoQueryPending
+	whoQueryPending = nil
+	
+	AutoInvite:DebugPrint("WHO_LIST_UPDATE received, results: ", numResults, " for player: ", queriedPlayer)
+	
+	for i = 1, numResults do
+		local info = C_FriendList.GetWhoInfo(i)
+		if info and info.fullName then
+			-- Extract name without realm for comparison
+			local resultName = ({ strsplit("-", info.fullName) })[1]
+			local queriedNameNoRealm = ({ strsplit("-", queriedPlayer) })[1]
+			
+			if string.lower(resultName) == string.lower(queriedNameNoRealm) then
+				local zone = info.area or "Unknown"
+				AutoInvite:DebugPrint("Found location for ", queriedPlayer, ": ", zone)
+				
+				-- Update pending request details with location
+				if pendingRequestDetails[queriedNameNoRealm] then
+					pendingRequestDetails[queriedNameNoRealm].location = zone
+				end
+				
+				-- Also update the request queue if player already joined
+				if requestQueue[queriedNameNoRealm] then
+					requestQueue[queriedNameNoRealm].location = zone
+					-- Trigger UI update
+					if requestFrame and requestFrame:IsShown() then
+						C_Timer.After(0.1, function()
+							-- UpdateRequestFrame will be called after it's defined
+							if AutoInvite.UpdateRequestFrameDisplay then
+								AutoInvite:UpdateRequestFrameDisplay()
+							end
+						end)
+					end
+				end
+				break
+			end
+		end
+	end
+	
+	-- Process next query in queue after delay
+	C_Timer.After(WHO_QUERY_DELAY, ProcessWhoQueue)
+end
+
+-- Register for WHO_LIST_UPDATE
+local whoFrame = CreateFrame("Frame")
+whoFrame:RegisterEvent("WHO_LIST_UPDATE")
+whoFrame:SetScript("OnEvent", function(self, event, ...)
+	if event == "WHO_LIST_UPDATE" then
+		OnWhoListUpdate()
+	end
+end)
+
+-- Create the request tracker UI frame
+local function CreateRequestFrame()
+	if requestFrame then
+		return requestFrame
+	end
+	
+	local frame = CreateFrame("Frame", "AutoInviteRequestFrame", UIParent, "BackdropTemplate")
+	frame:SetSize(300, 150)
 	frame:SetPoint("CENTER", UIParent, "CENTER", 300, 200)
 	frame:SetMovable(true)
 	frame:EnableMouse(true)
@@ -67,7 +166,7 @@ local function CreatePortalFrame()
 		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
 		tile = true,
 		tileSize = 32,
-		edgeSize = 16,
+		edgeSize = 10,
 		insets = { left = 4, right = 4, top = 4, bottom = 4 }
 	})
 	frame:SetBackdropColor(0, 0, 0, 0.8)
@@ -75,7 +174,7 @@ local function CreatePortalFrame()
 	-- Title
 	local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 	title:SetPoint("TOP", frame, "TOP", 0, -10)
-	title:SetText("Portal Requests")
+	title:SetText("Requests")
 	
 	-- Close button
 	local closeBtn = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
@@ -90,59 +189,66 @@ local function CreatePortalFrame()
 	scrollFrame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -30, 10)
 	
 	local content = CreateFrame("Frame", nil, scrollFrame)
-	content:SetSize(200, 1)
+	content:SetSize(260, 1)
 	scrollFrame:SetScrollChild(content)
 	
 	frame.content = content
 	frame.scrollFrame = scrollFrame
 	
-	portalFrame = frame
+	requestFrame = frame
 	return frame
 end
 
--- Update the portal frame display
-local function UpdatePortalFrame()
-	if not portalFrame then
+-- Update the request frame display
+local function UpdateRequestFrame()
+	if not requestFrame then
 		return
 	end
 	
-	local content = portalFrame.content
+	local content = requestFrame.content
 	
 	-- Clear existing rows
-	for _, row in ipairs(portalFrameRows) do
+	for _, row in ipairs(requestFrameRows) do
 		row:Hide()
 		row:SetParent(nil)
 	end
-	wipe(portalFrameRows)
+	wipe(requestFrameRows)
 	
 	-- Create rows for each request
 	local yOffset = 0
 	local profile = AutoInvite:GetActiveProfile()
-	local timeout = profile and profile.portalRequestTimeout or 300
+	local timeout = profile and profile.requestTimeout or 300
 	
-	for playerName, data in pairs(portalRequests) do
+	for playerName, data in pairs(requestQueue) do
 		-- Check if request has timed out
 		if time() - data.time > timeout then
-			portalRequests[playerName] = nil
+			requestQueue[playerName] = nil
 		else
 			local row = CreateFrame("Button", nil, content)
-			row:SetSize(200, 20)
+			row:SetSize(260, 20)
 			row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -yOffset)
 			
 			local text = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 			text:SetPoint("LEFT", row, "LEFT", 5, 0)
-			text:SetText(playerName .. " -> " .. data.destination)
+			text:SetWidth(250)
+			
+			-- Build display text with location if available
+			local displayText = playerName .. " -> " .. data.request
+			if data.location then
+				displayText = playerName .. " |cff888888(" .. data.location .. ")|r" .. " -> " .. data.request
+			end
+			text:SetText(displayText)
 			text:SetJustifyH("LEFT")
 			
 			-- Click to remove
 			row:SetScript("OnClick", function()
-				portalRequests[playerName] = nil
-				UpdatePortalFrame()
+				requestQueue[playerName] = nil
+				UpdateRequestFrame()
 			end)
 			
 			row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 			
-			table.insert(portalFrameRows, row)
+			table.insert(requestFrameRows, row)
 			yOffset = yOffset + 22
 		end
 	end
@@ -150,80 +256,90 @@ local function UpdatePortalFrame()
 	content:SetHeight(math.max(yOffset, 1))
 	
 	-- Hide frame if no requests
-	if next(portalRequests) == nil then
+	if next(requestQueue) == nil then
 		-- Keep frame visible but empty
 	end
 end
 
--- Add a portal request
-function AutoInvite:AddPortalRequest(playerName, destination)
-	portalRequests[playerName] = {
-		destination = destination,
-		time = time()
+-- Expose UpdateRequestFrame for external calls
+function AutoInvite:UpdateRequestFrameDisplay()
+	UpdateRequestFrame()
+end
+
+-- Add a request to the tracker
+function AutoInvite:AddRequest(playerName, request, location)
+	requestQueue[playerName] = {
+		request = request,
+		time = time(),
+		location = location or nil
 	}
 	
 	-- Print to chat
-	self:Print(playerName .. " wants: " .. destination)
+	local chatMsg = playerName .. " wants: " .. request
+	if location then
+		chatMsg = playerName .. " (at " .. location .. ")" .. " wants: " .. request
+	end
+	self:Print(chatMsg)
 	
 	-- Update frame
-	if not portalFrame then
-		CreatePortalFrame()
+	if not requestFrame then
+		CreateRequestFrame()
 	end
 	
 	local profile = self:GetActiveProfile()
-	if profile and profile.portalTracker then
-		portalFrame:Show()
+	if profile and profile.requestTracker then
+		requestFrame:Show()
 	end
 	
-	UpdatePortalFrame()
+	UpdateRequestFrame()
 end
 
--- Remove a portal request
-function AutoInvite:RemovePortalRequest(playerName)
-	if portalRequests[playerName] then
-		portalRequests[playerName] = nil
-		UpdatePortalFrame()
+-- Remove a request from the tracker
+function AutoInvite:RemoveRequest(playerName)
+	if requestQueue[playerName] then
+		requestQueue[playerName] = nil
+		UpdateRequestFrame()
 	end
 end
 
--- Show portal frame
-function AutoInvite:ShowPortalFrame()
-	if not portalFrame then
-		CreatePortalFrame()
+-- Show request frame
+function AutoInvite:ShowRequestFrame()
+	if not requestFrame then
+		CreateRequestFrame()
 	end
-	portalFrame:Show()
-	UpdatePortalFrame()
+	requestFrame:Show()
+	UpdateRequestFrame()
 end
 
--- Hide portal frame
-function AutoInvite:HidePortalFrame()
-	if portalFrame then
-		portalFrame:Hide()
+-- Hide request frame
+function AutoInvite:HideRequestFrame()
+	if requestFrame then
+		requestFrame:Hide()
 	end
 end
 
--- Prune timed out portal requests and pending destinations
-local function PrunePortalRequests()
+-- Prune timed out requests and pending details
+local function PruneRequests()
 	local profile = AutoInvite:GetActiveProfile()
-	local timeout = profile and profile.portalRequestTimeout or 300
+	local timeout = profile and profile.requestTimeout or 300
 	local changed = false
 	
-	for playerName, data in pairs(portalRequests) do
+	for playerName, data in pairs(requestQueue) do
 		if time() - data.time > timeout then
-			portalRequests[playerName] = nil
+			requestQueue[playerName] = nil
 			changed = true
 		end
 	end
 	
-	-- Also clean up pending destinations older than 2 minutes (invite expired)
-	for playerName, data in pairs(pendingPortalDestinations) do
+	-- Also clean up pending details older than 2 minutes (invite expired)
+	for playerName, data in pairs(pendingRequestDetails) do
 		if time() - data.time > 120 then
-			pendingPortalDestinations[playerName] = nil
+			pendingRequestDetails[playerName] = nil
 		end
 	end
 	
 	if changed then
-		UpdatePortalFrame()
+		UpdateRequestFrame()
 	end
 end
 
@@ -363,6 +479,10 @@ function AutoInvite:ProcessMessage(
 	end
 
 	if event ~= "CHAT_MSG_GUILD" and profile.guildOnly then
+		return
+	end
+
+	if event ~= "CHAT_MSG_WHISPER" and profile.whisperOnly then
 		return
 	end
 
@@ -506,16 +626,19 @@ function AutoInvite:ProcessMessage(
 			C_PartyInfo.InviteUnit(name)
 		end
 		
-		-- Portal tracker: store pending destination until player accepts
-		if profile.portalTracker then
-			local destination = DetectDestination(msg, profile.cityKeywords or "")
-			if not destination then
-				destination = "Unknown"
+		-- Request tracker: store pending details until player accepts
+		if profile.requestTracker then
+			local request = DetectRequest(msg, profile.requestKeywords or "")
+			if not request then
+				request = "Unknown"
 			end
-			pendingPortalDestinations[name_without_realm] = {
-				destination = destination,
+			pendingRequestDetails[name_without_realm] = {
+				request = request,
 				time = time()
 			}
+			
+			-- Queue a /who query to get the player's location
+			QueueWhoQuery(name_without_realm)
 		end
 	else
 		self:DebugPrint("Group is already full. Cannot invite", name_without_realm)
@@ -556,11 +679,11 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 			end
 		end
 		
-		-- Portal tracker: add request now that player has joined
-		local pendingData = pendingPortalDestinations[playerNameWithoutRealm]
+		-- Request tracker: add request now that player has joined
+		local pendingData = pendingRequestDetails[playerNameWithoutRealm]
 		if pendingData then
-			self:AddPortalRequest(playerNameWithoutRealm, pendingData.destination)
-			pendingPortalDestinations[playerNameWithoutRealm] = nil
+			self:AddRequest(playerNameWithoutRealm, pendingData.request, pendingData.location)
+			pendingRequestDetails[playerNameWithoutRealm] = nil
 		end
 	end
 
@@ -571,8 +694,8 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 		self:DebugPrint("ERR_DECLINE_GROUP_S", playerNameWithoutRealm, "found !")
 		table.insert(playersInvitedRecently, { name = playerNameWithoutRealm, time = time() }) --Extend this timer, they don't want in right now
 		self:DebugPrint("Adding ", playerNameWithoutRealm, " to cache, reason: declined invite")
-		-- Remove from pending portal destinations
-		pendingPortalDestinations[playerNameWithoutRealm] = nil
+		-- Remove from pending request details
+		pendingRequestDetails[playerNameWithoutRealm] = nil
 	end
 	
 	-- X has left the party/raid
@@ -580,8 +703,8 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 	if characterName then
 		local playerNameWithoutRealm = removeRealmName(characterName)
 		self:DebugPrint("ERR_LEFT_GROUP_S", playerNameWithoutRealm, "found !")
-		-- Remove from portal requests when they leave
-		self:RemovePortalRequest(playerNameWithoutRealm)
+		-- Remove from request tracker when they leave
+		self:RemoveRequest(playerNameWithoutRealm)
 	end
 
 	characterName = SystemMessages:match("^" .. ERR_INVITE_PLAYER_S:format("(.+)"))
@@ -694,16 +817,16 @@ local f = CreateFrame("Frame", "Test", UIParent)
 f:SetScript("OnKeyDown", ProccessQueue)
 f:SetPropagateKeyboardInput(true)
 
--- Timer to prune timed out portal requests
+-- Timer to prune timed out requests
 C_Timer.NewTicker(30, function()
-	PrunePortalRequests()
+	PruneRequests()
 end)
 
--- Initialize portal frame after addon loads
+-- Initialize request frame after addon loads
 C_Timer.After(2, function()
 	local profile = AutoInvite:GetActiveProfile()
-	if profile and profile.portalTracker then
-		CreatePortalFrame()
+	if profile and profile.requestTracker then
+		CreateRequestFrame()
 	end
 end)
 

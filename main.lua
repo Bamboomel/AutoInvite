@@ -274,6 +274,7 @@ local options = {
 							width = "full",
 							name = "Invite Triggers",
 							desc = "Comma-separated phrases to trigger inviting a player. Case insensitive.",
+							multiline = 2,
 							set = "SetTriggers",
 							get = "GetTriggers",
 							order = 1,
@@ -283,6 +284,7 @@ local options = {
 							width = "full",
 							name = "Blacklist",
 							desc = "Comma-separated words to ignore messages containing them.",
+							multiline = 2,
 							set = "SetBlacklist",
 							get = "GetBlacklist",
 							order = 2,
@@ -300,6 +302,20 @@ local options = {
 								return profile and profile.guildOnly
 							end,
 							order = 3,
+						},
+						whisperOnly = {
+							type = "toggle",
+							name = "Whisper Only",
+							desc = "Only scan for triggers in whispers you receive.",
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.whisperOnly = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.whisperOnly
+							end,
+							order = 3.5,
 						},
 						channelFiltering = {
 							type = "select",
@@ -447,71 +463,122 @@ local options = {
 							end,
 							order = 22,
 						},
-						portalHeader = {
+						requestHeader = {
 							type = "header",
-							name = "Portal Tracker",
+							name = "Request Tracker",
 							order = 30,
 						},
-						portalTracker = {
+						requestTracker = {
 							type = "toggle",
-							name = "Enable Portal Tracker",
-							desc = "Track portal destinations from invite messages and display them in a frame.",
+							name = "Enable Request Tracker",
+							desc = "Track request details from invite messages and display them in a frame.",
 							set = function(info, val)
 								local profile = AutoInvite:GetActiveProfile()
-								if profile then profile.portalTracker = val end
+								if profile then profile.requestTracker = val end
 								if val then
-									AutoInvite:ShowPortalFrame()
+									AutoInvite:ShowRequestFrame()
 								else
-									AutoInvite:HidePortalFrame()
+									AutoInvite:HideRequestFrame()
 								end
 							end,
 							get = function(info)
 								local profile = AutoInvite:GetActiveProfile()
-								return profile and profile.portalTracker
+								return profile and profile.requestTracker
 							end,
 							order = 31,
 						},
-						cityKeywords = {
-							type = "input",
-							width = "full",
-							name = "City Keywords",
-							desc = "Comma-separated city keywords in format 'keyword:DisplayName'. Example: org:Orgrimmar,IF:Ironforge",
-							multiline = 3,
+						-- Update: when clear how to compare locations better!
+						-- sameCityOnly = {
+						-- 	type = "toggle",
+						-- 	name = "Same City Only",
+						-- 	desc = "Only invite players if their request matches your current location.",
+						-- 	set = function(info, val)
+						-- 		local profile = AutoInvite:GetActiveProfile()
+						-- 		if profile then profile.sameCityOnly = val end
+						-- 	end,
+						-- 	get = function(info)
+						-- 		local profile = AutoInvite:GetActiveProfile()
+						-- 		return profile and profile.sameCityOnly
+						-- 	end,
+						-- 	order = 31.5,
+						-- },
+						keywordPreset = {
+							type = "select",
+							width = 1.2,
+							name = "Keyword Preset",
+							desc = "Select a preset to populate the request keywords, or 'None' for custom keywords.",
+							values = {
+								["none"] = "None",
+								["portal"] = "Portal (Cities)",
+								["enchanting"] = "Enchanting",
+							},
 							set = function(info, val)
 								local profile = AutoInvite:GetActiveProfile()
-								if profile then profile.cityKeywords = val end
+								if profile then
+									if val == "none" then
+										profile.requestKeywords = ""
+									elseif val == "portal" then
+										profile.requestKeywords = defaultCityKeywords
+									elseif val == "enchanting" then
+										profile.requestKeywords = defaultEnchantKeywords
+									end
+								end
 							end,
 							get = function(info)
 								local profile = AutoInvite:GetActiveProfile()
-								return profile and profile.cityKeywords
+								if not profile or not profile.requestKeywords or profile.requestKeywords == "" then
+									return "none"
+								elseif profile.requestKeywords == defaultCityKeywords then
+									return "portal"
+								elseif profile.requestKeywords == defaultEnchantKeywords then
+									return "enchanting"
+								else
+									return "none" -- Custom keywords
+								end
 							end,
 							order = 32,
 						},
-						portalRequestTimeout = {
+						requestKeywords = {
+							type = "input",
+							width = "full",
+							name = "Request Keywords",
+							desc = "Comma-separated keywords in format 'keyword:DisplayName'. Example: OG:Orgrimmar,AGI:Agility",
+							multiline = 3,
+							set = function(info, val)
+								local profile = AutoInvite:GetActiveProfile()
+								if profile then profile.requestKeywords = val end
+							end,
+							get = function(info)
+								local profile = AutoInvite:GetActiveProfile()
+								return profile and profile.requestKeywords
+							end,
+							order = 33,
+						},
+						requestTimeout = {
 							type = "range",
 							name = "Request Timeout (seconds)",
-							desc = "How long to keep portal requests before auto-removing them.",
+							desc = "How long to keep requests before auto-removing them.",
 							min = 60,
 							max = 600,
 							step = 30,
 							set = function(info, val)
 								local profile = AutoInvite:GetActiveProfile()
-								if profile then profile.portalRequestTimeout = val end
+								if profile then profile.requestTimeout = val end
 							end,
 							get = function(info)
 								local profile = AutoInvite:GetActiveProfile()
-								return profile and profile.portalRequestTimeout or 300
-							end,
-							order = 33,
-						},
-						showPortalFrame = {
-							type = "execute",
-							name = "Show Portal Frame",
-							desc = "Show the portal requests frame.",
-							func = function()
-								AutoInvite:ShowPortalFrame()
+								return profile and profile.requestTimeout or 300
 							end,
 							order = 34,
+						},
+						showRequestFrame = {
+							type = "execute",
+							name = "Show Request Frame",
+							desc = "Show the requests frame.",
+							func = function()
+								AutoInvite:ShowRequestFrame()
+							end,
+							order = 35,
 						},
 					},
 				},
@@ -520,26 +587,29 @@ local options = {
 	},
 }
 
--- Default city keywords for portal tracking
-local defaultCityKeywords = "OG:Orgrimmar,orgrimmar:Orgrimmar,IF:Ironforge,ironforge:Ironforge,UC:Undercity,undercity:Undercity,TB:Thunderbluff,thunderbluff:Thunderbluff,SW:Stormwind,stormwind:Stormwind,darn:Darnassus,darnassus:Darnassus,exodar:Exodar,silvermoon:Silvermoon,SMC:Silvermoon,SMC:Silvermoon,shatt:Shattrath,shattrath:Shattrath,dal:Dalaran,dalaran:Dalaran,stonard:Stonard,theramore:Theramore"
+-- Default keywords for request tracking presets
+local defaultCityKeywords = "OG:Orgrimmar,orgrimmar:Orgrimmar,IF:Ironforge,ironforge:Ironforge,UC:Undercity,undercity:Undercity,TB:Thunderbluff,thunderbluff:Thunderbluff,SW:Stormwind,stormwind:Stormwind,darn:Darnassus,darnassus:Darnassus,exodar:Exodar,silvermoon:Silvermoon,SMC:Silvermoon,shatt:Shattrath,shattrath:Shattrath,dal:Dalaran,dalaran:Dalaran,stonard:Stonard,theramore:Theramore"
+local defaultEnchantKeywords = "agi:Agility,str:Strength,int:Intellect,stam:Stamina,spirit:Spirit,crit:Critical Strike,haste:Haste,hit:Hit,spell power:Spell Power,attack power:Attack Power,mp5:MP5,armor:Armor,defense:Defense,dodge:Dodge,parry:Parry,resilience:Resilience,mongoose:Mongoose,executioner:Executioner,berserking:Berserking,blade ward:Blade Ward,blood draining:Blood Draining,crusader:Crusader,fiery:Fiery Weapon,lifestealing:Lifestealing,spellsurge:Spellsurge,battlemaster:Battlemaster,greater assault:Greater Assault"
 
 -- Default settings for a new profile
 local defaultProfileSettings = {
-	triggers = "wtb port,wtb portal,lf port,lf portal,looking for portal,looking for port,need port,need portal,want port,want portal",
-	blacklist = "wts,lfm,lfg,pst for,guild,raid",
+	triggers = "",
+	blacklist = "",
 	channelFiltering = "none",
 	filteredChannels = "",
 	guildOnly = false,
-	inviteWhisper = true,
-	inviteWhisperTemplate = "Inviting you for a portal!",
-	inviteWhisperReminder = true,
-	inviteWhisperTemplateReminder = "Thank you for choosing my trusty portal service!",
+	whisperOnly = false,
+	inviteWhisper = false,
+	inviteWhisperTemplate = "",
+	inviteWhisperReminder = false,
+	inviteWhisperTemplateReminder = "",
 	turnOffWhileRaidAssist = false,
 	autokick = false,
-	-- Portal tracker settings
-	portalTracker = false,
-	cityKeywords = defaultCityKeywords,
-	portalRequestTimeout = 300, -- 5 minutes
+	-- Request tracker settings
+	requestTracker = false,
+	-- sameCityOnly = false,
+	requestKeywords = "",
+	requestTimeout = 300, -- 5 minutes
 }
 
 local defaults = {
@@ -559,20 +629,40 @@ local defaults = {
 		-- Named profiles (only one active at a time)
 		profiles = {
 			["Default"] = {
+				triggers = "inv,Inv",
+				blacklist = "wts,wtb,lfm,lfg,pst for,guild,raid,portal",
+				channelFiltering = "none",
+				filteredChannels = "",
+				guildOnly = false,
+				whisperOnly = true,
+				inviteWhisper = true,
+				inviteWhisperTemplate = "",
+				inviteWhisperReminder = false,
+				inviteWhisperTemplateReminder = "",
+				turnOffWhileRaidAssist = false,
+				autokick = false,
+				requestTracker = false,
+				-- sameCityOnly = false,
+				requestKeywords = "",
+				requestTimeout = 300,
+			},
+			["Portal Service"] = {
 				triggers = "wtb port,wtb portal,lf port,lf portal,looking for portal,looking for port,need port,need portal,want port,want portal",
 				blacklist = "wts,lfm,lfg,pst for,guild,raid",
 				channelFiltering = "none",
 				filteredChannels = "",
 				guildOnly = false,
+				whisperOnly = false,
 				inviteWhisper = true,
 				inviteWhisperTemplate = "Inviting you for a portal!",
 				inviteWhisperReminder = true,
 				inviteWhisperTemplateReminder = "Thank you for choosing my trusty portal service!",
 				turnOffWhileRaidAssist = false,
 				autokick = false,
-				portalTracker = false,
-				cityKeywords = defaultCityKeywords,
-				portalRequestTimeout = 300,
+				requestTracker = false,
+				-- sameCityOnly = false,
+				requestKeywords = defaultCityKeywords,
+				requestTimeout = 300,
 			}
 		}
 	},
@@ -641,9 +731,10 @@ function AutoInvite:OnInitialize()
 				inviteWhisperTemplateReminder = self.db.profile.inviteWhisperTemplateReminder or "Thank you for choosing my trusty portal service!",
 				turnOffWhileRaidAssist = self.db.profile.turnOffWhileRaidAssist or false,
 				autokick = self.db.profile.autokick or false,
-				portalTracker = false,
-				cityKeywords = defaultCityKeywords,
-				portalRequestTimeout = 300,
+				requestTracker = false,
+				-- sameCityOnly = false,
+				requestKeywords = "",
+				requestTimeout = 300,
 			}
 		}
 		self.db.profile.activeProfile = "Default"
