@@ -12,11 +12,6 @@ local pendingRequestDetails = {} -- Stores request details until player accepts 
 local requestFrame = nil
 local requestFrameRows = {}
 
--- /who query system for fetching player location
-local whoQueryQueue = {} -- Queue of player names to query
-local whoQueryPending = nil -- Currently pending /who query
-local WHO_QUERY_DELAY = 1.5 -- Delay between /who queries (rate limit)
-
 -- Helper function to remove realm name from player name
 local function removeRealmName(name)
 	return ({ strsplit("-", name) })[1]
@@ -25,6 +20,47 @@ end
 -- Normalize player name for use as table key (lowercase, no realm)
 local function normalizePlayerName(name)
 	return string.lower(removeRealmName(name))
+end
+
+-- Get the zone name for a party/raid member by their name
+local function getPartyMemberZone(playerName)
+	local nameToFind = removeRealmName(playerName):lower()
+	
+	-- Check party members (party1 through party4)
+	for i = 1, 4 do
+		local unitId = "party" .. i
+		local unitName = UnitName(unitId)
+		if unitName and unitName:lower() == nameToFind then
+			-- Try to get their zone using C_Map
+			local mapID = C_Map.GetBestMapForUnit(unitId)
+			if mapID then
+				local mapInfo = C_Map.GetMapInfo(mapID)
+				if mapInfo and mapInfo.name then
+					return mapInfo.name
+				end
+			end
+			-- Fallback: if we can't get zone, return nil
+			return nil
+		end
+	end
+	
+	-- Check raid members (raid1 through raid40)
+	for i = 1, 40 do
+		local unitId = "raid" .. i
+		local unitName = UnitName(unitId)
+		if unitName and unitName:lower() == nameToFind then
+			local mapID = C_Map.GetBestMapForUnit(unitId)
+			if mapID then
+				local mapInfo = C_Map.GetMapInfo(mapID)
+				if mapInfo and mapInfo.name then
+					return mapInfo.name
+				end
+			end
+			return nil
+		end
+	end
+	
+	return nil
 end
 
 -- Parse request keywords from config string
@@ -60,102 +96,6 @@ local function DetectRequest(msg, keywordsStr)
 	
 	return nil
 end
-
--- Process the /who query queue
-local function ProcessWhoQueue()
-	if whoQueryPending then
-		return -- Already waiting for a query result
-	end
-	
-	local playerName = table.remove(whoQueryQueue, 1)
-	if not playerName then
-		return -- Queue is empty
-	end
-	
-	whoQueryPending = playerName
-	-- Send /who query with exact name match
-	C_FriendList.SendWho("n-" .. playerName)
-	
-	-- Timeout: clear pending after 5 seconds if no response
-	C_Timer.After(5, function()
-		if whoQueryPending == playerName then
-			AutoInvite:DebugPrint("WHO query timed out for: ", playerName)
-			whoQueryPending = nil
-			ProcessWhoQueue() -- Try next in queue
-		end
-	end)
-end
-
--- Queue a /who query for a player
-local function QueueWhoQuery(playerName)
-	table.insert(whoQueryQueue, playerName)
-	
-	-- If no query is pending, start processing
-	if not whoQueryPending then
-		ProcessWhoQueue()
-	end
-end
-
--- Handle WHO_LIST_UPDATE event
-local function OnWhoListUpdate()
-	if not whoQueryPending then
-		return
-	end
-	
-	local numResults = C_FriendList.GetNumWhoResults()
-	local queriedPlayer = whoQueryPending
-	whoQueryPending = nil
-	
-	-- Use normalized key for lookups
-	local normalizedKey = string.lower(queriedPlayer)
-	
-	AutoInvite:DebugPrint("WHO_LIST_UPDATE received, results: ", numResults, " for player: ", queriedPlayer)
-	
-	for i = 1, numResults do
-		local info = C_FriendList.GetWhoInfo(i)
-		if info and info.fullName then
-			-- Extract name without realm for comparison
-			local resultName = ({ strsplit("-", info.fullName) })[1]
-			
-			if string.lower(resultName) == normalizedKey then
-				local zone = info.area or "Unknown"
-				AutoInvite:DebugPrint("Found location for ", queriedPlayer, ": ", zone)
-				
-				-- Update pending request details with location
-				if pendingRequestDetails[normalizedKey] then
-					pendingRequestDetails[normalizedKey].location = zone
-				end
-				
-				-- Also update the request queue if player already joined
-				if requestQueue[normalizedKey] then
-					requestQueue[normalizedKey].location = zone
-					-- Trigger UI update
-					if requestFrame and requestFrame:IsShown() then
-						C_Timer.After(0.1, function()
-							-- UpdateRequestFrame will be called after it's defined
-							if AutoInvite.UpdateRequestFrameDisplay then
-								AutoInvite:UpdateRequestFrameDisplay()
-							end
-						end)
-					end
-				end
-				break
-			end
-		end
-	end
-	
-	-- Process next query in queue after delay
-	C_Timer.After(WHO_QUERY_DELAY, ProcessWhoQueue)
-end
-
--- Register for WHO_LIST_UPDATE
-local whoFrame = CreateFrame("Frame")
-whoFrame:RegisterEvent("WHO_LIST_UPDATE")
-whoFrame:SetScript("OnEvent", function(self, event, ...)
-	if event == "WHO_LIST_UPDATE" then
-		OnWhoListUpdate()
-	end
-end)
 
 -- Create the request tracker UI frame
 local function CreateRequestFrame()
@@ -656,9 +596,6 @@ function AutoInvite:ProcessMessage(
 					time = time(),
 					displayName = name_without_realm  -- Store original capitalization for display
 				}
-				
-				-- Queue a /who query to get the player's location (use normalized name)
-				QueueWhoQuery(normalizedKey)
 			end)
 			if not success then
 				self:Print("Request tracker store error: " .. tostring(err))
@@ -723,11 +660,32 @@ function AutoInvite:ProcessSystemMessages(_, SystemMessages)
 			self:DebugPrint("Request tracker: looking up pending details for key: ", normalizedKey)
 			local pendingData = pendingRequestDetails[normalizedKey]
 			if pendingData then
-				self:DebugPrint("Request tracker: found pending data, request: ", pendingData.request, " location: ", tostring(pendingData.location))
 				-- Use the stored display name for proper capitalization
 				local displayName = pendingData.displayName or playerNameWithoutRealm
-				self:AddRequest(displayName, pendingData.request, pendingData.location)
+				
+				-- Add request immediately (without location)
+				self:DebugPrint("Request tracker: found pending data, request: ", pendingData.request)
+				self:AddRequest(displayName, pendingData.request, nil)
 				pendingRequestDetails[normalizedKey] = nil
+				
+				-- Try to get location from party member API after a short delay
+				C_Timer.After(0.5, function()
+					local zone = getPartyMemberZone(displayName)
+					self:DebugPrint("Request tracker: got zone from party API: ", tostring(zone))
+					
+					-- Update the request with location if we found one
+					if zone then
+						local nKey = normalizePlayerName(displayName)
+						if requestQueue[nKey] then
+							requestQueue[nKey].location = zone
+							self:Print(displayName .. " is at: " .. zone)
+							-- Update the frame
+							if AutoInvite.UpdateRequestFrameDisplay then
+								AutoInvite:UpdateRequestFrameDisplay()
+							end
+						end
+					end
+				end)
 			else
 				self:DebugPrint("Request tracker: no pending data found for key: ", normalizedKey)
 			end
